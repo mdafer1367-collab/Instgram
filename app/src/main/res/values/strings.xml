@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">Lumigram</string>
+    <string name="auth_tagline">Capture light, share stories, and explore curated moments with friends.</string>
+    <string name="sign_in_with_google">Sign in with Google</string>
+    <string name="auth_footer_note">Your photos, likes, and stories sync securely to your account.</string>
+    <string name="auth_preview_cd">Featured coastal sunset photograph</string>
+</resources>

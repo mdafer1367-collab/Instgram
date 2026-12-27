@@ -1,0 +1,6 @@
+{
+  "name": "Lumigram",
+  "description": "Share photos, stories, and moments with friends in a modern social feed.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
