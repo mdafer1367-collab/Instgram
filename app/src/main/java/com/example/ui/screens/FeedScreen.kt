@@ -16,9 +16,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.AddBox
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -58,8 +61,10 @@ fun FeedScreen(
     savedPostIds: Set<String>,
     followingIds: Set<String>,
     unseenNotificationsCount: Int,
+    unreadChatsCount: Int,
     onAddPostClick: () -> Unit,
     onActivityClick: () -> Unit,
+    onMessagesClick: () -> Unit,
     onStoryClick: (Int) -> Unit,
     onLikeToggle: (Post) -> Unit,
     onDoubleTapLike: (Post) -> Unit,
@@ -67,7 +72,9 @@ fun FeedScreen(
     onCommentClick: (Post) -> Unit,
     onFollowToggle: (String) -> Unit,
     onEditPost: (Post) -> Unit,
-    onDeletePost: (Post) -> Unit
+    onDeletePost: (Post) -> Unit,
+    onMessageAuthor: (String) -> Unit,
+    onShareToChat: (Post) -> Unit
 ) {
     val extras = LocalLumigramExtras.current
 
@@ -113,6 +120,32 @@ fun FeedScreen(
                         contentDescription = "Create post",
                         tint = MaterialTheme.colorScheme.onSurface
                     )
+                }
+                IconButton(
+                    onClick = onMessagesClick,
+                    modifier = Modifier.testTag("top_chat_button")
+                ) {
+                    if (unreadChatsCount > 0) {
+                        BadgedBox(
+                            badge = {
+                                Badge {
+                                    Text(if (unreadChatsCount > 9) "9+" else "$unreadChatsCount")
+                                }
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.Send,
+                                contentDescription = "Direct messages",
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    } else {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.Send,
+                            contentDescription = "Direct messages",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                 }
             },
             colors = TopAppBarDefaults.topAppBarColors(
@@ -225,7 +258,9 @@ fun FeedScreen(
                                     onCommentClick = { onCommentClick(post) },
                                     onFollowToggle = { onFollowToggle(post.authorId) },
                                     onEditClick = { onEditPost(post) },
-                                    onDeleteClick = { onDeletePost(post) }
+                                    onDeleteClick = { onDeletePost(post) },
+                                    onMessageAuthor = { onMessageAuthor(post.authorId) },
+                                    onShareToChat = { onShareToChat(post) }
                                 )
                             }
                         }

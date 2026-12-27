@@ -145,6 +145,36 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "actorId", "actorUsername", "type", "seen", "createdAt", "updatedAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "Direct messaging thread between 1 or 2 signed-in participants.",
+      "type": "object",
+      "properties": {
+        "participantIds": { "type": "array", "description": "Sorted participant UIDs (1 for personal notes, 2 for 1:1 DM)." },
+        "lastMessageText": { "type": "string" },
+        "lastMessageSenderId": { "type": "string" },
+        "readBy": { "type": "array", "description": "UIDs of participants who have read the latest message." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["participantIds", "lastMessageText", "lastMessageSenderId", "readBy", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Message inside a direct messaging conversation.",
+      "type": "object",
+      "properties": {
+        "conversationId": { "type": "string" },
+        "senderId": { "type": "string" },
+        "senderUsername": { "type": "string" },
+        "participantIds": { "type": "array", "description": "Denormalized participant UIDs from parent conversation for rule alignment." },
+        "text": { "type": "string" },
+        "sharedPostId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["conversationId", "senderId", "senderUsername", "participantIds", "text", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -183,6 +213,14 @@
     "/stories/{storyId}": {
       "schema": { "$ref": "#/entities/Story" },
       "description": "Story highlights visible to signed-in users."
+    },
+    "/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "Direct messaging conversations scoped to participants."
+    },
+    "/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Messages inside a direct messaging conversation."
     }
   }
 }

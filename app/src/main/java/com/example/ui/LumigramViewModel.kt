@@ -3,7 +3,9 @@ package com.example.ui
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.ChatMessage
 import com.example.data.Comment
+import com.example.data.Conversation
 import com.example.data.LumigramRepository
 import com.example.data.NotificationItem
 import com.example.data.Post
@@ -100,6 +102,18 @@ class LumigramViewModel(
     val notifications: StateFlow<UiState<List<NotificationItem>>> =
         repository.observeNotifications(currentUserId).toUiStateFlow("activity")
 
+    val conversations: StateFlow<UiState<List<Conversation>>> =
+        repository.observeConversations(currentUserId).toUiStateFlow("messages")
+
+    private val _activeConversationId = MutableStateFlow<String?>(null)
+    val chatMessagesState: StateFlow<UiState<List<ChatMessage>>> =
+        _activeConversationId
+            .flatMapLatest { convId ->
+                if (convId.isNullOrBlank()) flowOf(emptyList())
+                else repository.observeMessages(convId, currentUserId)
+            }
+            .toUiStateFlow("chat")
+
     private val _activeCommentPostId = MutableStateFlow<String?>(null)
     val commentsState: StateFlow<UiState<List<Comment>>> =
         _activeCommentPostId
@@ -126,6 +140,13 @@ class LumigramViewModel(
     fun selectPostForComments(postId: String?) {
         _activeCommentPostId.value = postId
     }
+
+    fun selectConversationForChat(conversationId: String?) {
+        _activeConversationId.value = conversationId
+    }
+
+    fun conversationIdFor(targetUserId: String): String =
+        repository.conversationIdFor(currentUserId, targetUserId)
 
     private fun currentActorProfile(): UserProfile {
         val loaded = (myProfile.value as? UiState.Success)?.data
@@ -311,6 +332,41 @@ class LumigramViewModel(
         viewModelScope.launch {
             repository.markAllNotificationsSeen(list)
                 .onFailure { _messages.tryEmit(it.message ?: "Could not mark notifications read.") }
+        }
+    }
+
+    fun sendChatMessage(
+        targetUserId: String,
+        text: String,
+        sharedPostId: String? = null,
+        onSuccess: (String) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            repository.sendMessage(
+                targetUserId = targetUserId,
+                text = text,
+                actorProfile = currentActorProfile(),
+                sharedPostId = sharedPostId
+            ).onSuccess { convId ->
+                onSuccess(convId)
+            }.onFailure {
+                _messages.tryEmit(it.message ?: "Could not send message.")
+            }
+        }
+    }
+
+    fun markConversationRead(conversation: Conversation) {
+        if (conversation.readBy.contains(currentUserId)) return
+        viewModelScope.launch {
+            repository.markConversationRead(conversation)
+        }
+    }
+
+    fun deleteChatMessage(conversationId: String, messageId: String) {
+        viewModelScope.launch {
+            repository.deleteMessage(conversationId, messageId)
+                .onSuccess { _messages.tryEmit("Message deleted") }
+                .onFailure { _messages.tryEmit(it.message ?: "Could not delete message.") }
         }
     }
 

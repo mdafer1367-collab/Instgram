@@ -40,7 +40,9 @@ fun PostDetailScreen(
     onCommentClick: () -> Unit,
     onFollowToggle: () -> Unit,
     onEditClick: () -> Unit,
-    onDeleteClick: () -> Unit
+    onDeleteClick: () -> Unit,
+    onMessageAuthor: (() -> Unit)? = null,
+    onShareToChat: (() -> Unit)? = null
 ) {
     BackHandler(onBack = onBack)
 
@@ -89,7 +91,9 @@ fun PostDetailScreen(
                     onCommentClick = onCommentClick,
                     onFollowToggle = onFollowToggle,
                     onEditClick = onEditClick,
-                    onDeleteClick = onDeleteClick
+                    onDeleteClick = onDeleteClick,
+                    onMessageAuthor = onMessageAuthor,
+                    onShareToChat = onShareToChat
                 )
             }
         }

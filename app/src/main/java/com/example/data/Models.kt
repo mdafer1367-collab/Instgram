@@ -106,3 +106,30 @@ data class NotificationItem(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
+
+@Keep
+@IgnoreExtraProperties
+data class Conversation(
+    @DocumentId val id: String = "",
+    val participantIds: List<String> = emptyList(),
+    val lastMessageText: String = "",
+    val lastMessageSenderId: String = "",
+    val readBy: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ChatMessage(
+    @DocumentId val id: String = "",
+    val conversationId: String = "",
+    val senderId: String = "",
+    val senderUsername: String = "",
+    val participantIds: List<String> = emptyList(),
+    val text: String = "",
+    val sharedPostId: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+

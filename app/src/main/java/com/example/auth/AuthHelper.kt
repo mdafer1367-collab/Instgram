@@ -8,7 +8,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -54,9 +53,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import coil.compose.AsyncImage
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -78,6 +79,7 @@ import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
@@ -204,18 +206,19 @@ fun AuthScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
     val extras = LocalLumigramExtras.current
+    val isPreview = LocalInspectionMode.current
 
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
-    var showContent by remember { mutableStateOf(false) }
+    var showContent by remember { mutableStateOf(true) }
 
     LaunchedEffect(Unit) {
-        showContent = true
+        // Defer silent Credential Manager check until after first frame commits.
+        delay(350L)
         attemptAutoSignIn(
             context = context,
-            credentialManager = credentialManager,
+            credentialManager = CredentialManager.create(context),
             onAuthSuccess = onAuthSuccess,
             onUnauthenticated = {},
             scope = scope
@@ -227,10 +230,12 @@ fun AuthScreen(
             .fillMaxSize()
             .background(extras.authBackdrop)
     ) {
-        // Editorial background photo layer
-        Image(
-            painter = painterResource(R.drawable.img_post_city_1798380348407),
+        // Editorial background photo layer (decoded asynchronously via Coil)
+        AsyncImage(
+            model = R.drawable.img_post_city_1798380348407,
             contentDescription = null,
+            placeholder = if (isPreview) painterResource(R.drawable.img_post_city_1798380348407) else null,
+            error = if (isPreview) painterResource(R.drawable.img_post_city_1798380348407) else null,
             contentScale = ContentScale.Crop,
             alpha = 0.28f,
             modifier = Modifier.fillMaxSize()
@@ -275,50 +280,56 @@ fun AuthScreen(
                 ) {
                     Surface(
                         shape = RoundedCornerShape(24.dp),
-                        shadowElevation = 12.dp,
+                        shadowElevation = 8.dp,
                         border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.16f)),
                         modifier = Modifier
                             .size(width = 168.dp, height = 212.dp)
                             .offset(x = (-78).dp, y = 16.dp)
                             .rotate(-10f)
                     ) {
-                        Image(
-                            painter = painterResource(R.drawable.img_post_coffee_1798380347604),
+                        AsyncImage(
+                            model = R.drawable.img_post_coffee_1798380347604,
                             contentDescription = null,
+                            placeholder = if (isPreview) painterResource(R.drawable.img_post_coffee_1798380347604) else null,
+                            error = if (isPreview) painterResource(R.drawable.img_post_coffee_1798380347604) else null,
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier.size(width = 168.dp, height = 212.dp)
                         )
                     }
                     Surface(
                         shape = RoundedCornerShape(24.dp),
-                        shadowElevation = 12.dp,
+                        shadowElevation = 8.dp,
                         border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.16f)),
                         modifier = Modifier
                             .size(width = 168.dp, height = 212.dp)
                             .offset(x = 78.dp, y = 20.dp)
                             .rotate(9f)
                     ) {
-                        Image(
-                            painter = painterResource(R.drawable.img_post_studio_1798380348789),
+                        AsyncImage(
+                            model = R.drawable.img_post_studio_1798380348789,
                             contentDescription = null,
+                            placeholder = if (isPreview) painterResource(R.drawable.img_post_studio_1798380348789) else null,
+                            error = if (isPreview) painterResource(R.drawable.img_post_studio_1798380348789) else null,
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier.size(width = 168.dp, height = 212.dp)
                         )
                     }
                     Surface(
                         shape = RoundedCornerShape(28.dp),
-                        shadowElevation = 20.dp,
+                        shadowElevation = 12.dp,
                         border = BorderStroke(2.dp, Color.White.copy(alpha = 0.25f)),
                         modifier = Modifier
                             .size(width = 196.dp, height = 248.dp)
                             .offset(y = (-6).dp)
                     ) {
                         Box(modifier = Modifier.fillMaxSize()) {
-                            Image(
-                                painter = painterResource(R.drawable.img_post_sunset_1798380347577),
+                            AsyncImage(
+                                model = R.drawable.img_post_sunset_1798380347577,
                                 contentDescription = stringResource(R.string.auth_preview_cd),
+                                placeholder = if (isPreview) painterResource(R.drawable.img_post_sunset_1798380347577) else null,
+                                error = if (isPreview) painterResource(R.drawable.img_post_sunset_1798380347577) else null,
                                 contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
+                                modifier = Modifier.size(width = 196.dp, height = 248.dp)
                             )
                             Surface(
                                 color = Color.Black.copy(alpha = 0.42f),
@@ -426,7 +437,7 @@ fun AuthScreen(
                         isLoading = true
                         onGoogleSignInClicked(
                             context = context,
-                            credentialManager = credentialManager,
+                            credentialManager = CredentialManager.create(context),
                             onAuthSuccess = {
                                 isLoading = false
                                 onAuthSuccess()

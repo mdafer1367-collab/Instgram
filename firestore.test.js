@@ -10,6 +10,7 @@ let testEnv;
 const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
 const ALICE_UID = "alice_123";
 const BOB_UID = "bob_456";
+const CHARLIE_UID = "charlie_789";
 
 const [emulatorHost, emulatorPortStr] = (
   process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085"
@@ -353,3 +354,205 @@ test("Saved, likedPosts, following, stories, and notifications enforce isolation
     })
   );
 });
+
+test("Direct messages: conversations and messages enforce participant isolation and atomic batch writes", async () => {
+  const unauth = testEnv.unauthenticatedContext().firestore();
+  const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bob = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlie = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const ts = new Date(Date.now() - 5000);
+  const convId = `${ALICE_UID}_${BOB_UID}`;
+  const participants = [ALICE_UID, BOB_UID];
+
+  // Unauthenticated reads/writes fail
+  await assertFails(unauth.collection("conversations").where("participantIds", "array-contains", ALICE_UID).get());
+  await assertFails(
+    unauth.collection("conversations").doc(convId).set({
+      participantIds: participants,
+      lastMessageText: "Hi",
+      lastMessageSenderId: ALICE_UID,
+      readBy: [ALICE_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Atomic WriteBatch: Alice creates conversation + first message together
+  const convRefAlice = alice.collection("conversations").doc(convId);
+  const msg1RefAlice = convRefAlice.collection("messages").doc("msg_1");
+  const initBatch = alice.batch();
+  initBatch.set(convRefAlice, {
+    participantIds: participants,
+    lastMessageText: "Hey Bob! Love your Kyoto shots.",
+    lastMessageSenderId: ALICE_UID,
+    readBy: [ALICE_UID],
+    createdAt: ts,
+    updatedAt: ts,
+  });
+  initBatch.set(msg1RefAlice, {
+    conversationId: convId,
+    senderId: ALICE_UID,
+    senderUsername: "maya_travels",
+    participantIds: participants,
+    text: "Hey Bob! Love your Kyoto shots.",
+    createdAt: ts,
+    updatedAt: ts,
+  });
+  await assertSucceeds(initBatch.commit());
+
+  // Filtered participantIds queries succeed for Alice and Bob; unfiltered queries fail
+  await assertSucceeds(alice.collection("conversations").where("participantIds", "array-contains", ALICE_UID).get());
+  await assertSucceeds(bob.collection("conversations").where("participantIds", "array-contains", BOB_UID).get());
+  await assertFails(alice.collection("conversations").get());
+
+  await assertSucceeds(
+    bob.collection("conversations").doc(convId).collection("messages")
+      .where("participantIds", "array-contains", BOB_UID)
+      .get()
+  );
+  await assertFails(bob.collection("conversations").doc(convId).collection("messages").get());
+
+  // Charlie (non-participant) cannot read, list, update, or post into Alice-Bob conversation
+  await assertFails(charlie.collection("conversations").doc(convId).get());
+  await assertFails(charlie.collection("conversations").doc(convId).collection("messages").doc("msg_1").get());
+  await assertFails(charlie.collection("conversations").doc(convId).collection("messages").get());
+  await assertFails(
+    charlie.collection("conversations").doc(convId).collection("messages")
+      .where("participantIds", "array-contains", ALICE_UID)
+      .get()
+  );
+  const charlieSnap = await assertSucceeds(
+    charlie.collection("conversations").doc(convId).collection("messages")
+      .where("participantIds", "array-contains", CHARLIE_UID)
+      .get()
+  );
+  if (charlieSnap.size !== 0) {
+    throw new Error(`Expected 0 docs for non-participant Charlie, got ${charlieSnap.size}`);
+  }
+  await assertFails(
+    charlie.collection("conversations").doc(convId).collection("messages").doc("msg_hack").set({
+      conversationId: convId,
+      senderId: CHARLIE_UID,
+      senderUsername: "charlie",
+      participantIds: [ALICE_UID, BOB_UID],
+      text: "Intruder",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Bob marks conversation as read
+  await assertSucceeds(
+    bob.collection("conversations").doc(convId).update({
+      readBy: [ALICE_UID, BOB_UID],
+      updatedAt: new Date(Date.now() - 3000),
+    })
+  );
+  // Stripping existing reader fails
+  await assertFails(
+    bob.collection("conversations").doc(convId).update({
+      readBy: [BOB_UID],
+      updatedAt: new Date(Date.now() - 2500),
+    })
+  );
+  // Tampering participantIds fails
+  await assertFails(
+    bob.collection("conversations").doc(convId).update({
+      participantIds: [BOB_UID, CHARLIE_UID],
+      readBy: [ALICE_UID, BOB_UID],
+      updatedAt: new Date(Date.now() - 2500),
+    })
+  );
+
+  // Bob replies with a sharedPostId in a WriteBatch
+  const replyTs = new Date(Date.now() - 2000);
+  const convRefBob = bob.collection("conversations").doc(convId);
+  const msg2RefBob = convRefBob.collection("messages").doc("msg_2");
+  const replyBatch = bob.batch();
+  replyBatch.update(convRefBob, {
+    lastMessageText: "Thanks! Check this one out",
+    lastMessageSenderId: BOB_UID,
+    readBy: [BOB_UID],
+    updatedAt: replyTs,
+  });
+  replyBatch.set(msg2RefBob, {
+    conversationId: convId,
+    senderId: BOB_UID,
+    senderUsername: "bob_photo",
+    participantIds: participants,
+    text: "Thanks! Check this one out",
+    sharedPostId: "post_1",
+    createdAt: replyTs,
+    updatedAt: replyTs,
+  });
+  await assertSucceeds(replyBatch.commit());
+
+  // Reject spoofing message participantIds or DocumentId `id` field or future timestamp
+  await assertFails(
+    alice.collection("conversations").doc(convId).collection("messages").doc("msg_bad_1").set({
+      id: "msg_bad_1",
+      conversationId: convId,
+      senderId: ALICE_UID,
+      senderUsername: "maya_travels",
+      participantIds: participants,
+      text: "Bad id field",
+      createdAt: replyTs,
+      updatedAt: replyTs,
+    })
+  );
+  await assertFails(
+    alice.collection("conversations").doc(convId).collection("messages").doc("msg_bad_2").set({
+      conversationId: convId,
+      senderId: ALICE_UID,
+      senderUsername: "maya_travels",
+      participantIds: [ALICE_UID, CHARLIE_UID],
+      text: "Mismatched participants",
+      createdAt: replyTs,
+      updatedAt: replyTs,
+    })
+  );
+  await assertFails(
+    alice.collection("conversations").doc(convId).collection("messages").doc("msg_bad_3").set({
+      conversationId: convId,
+      senderId: ALICE_UID,
+      senderUsername: "maya_travels",
+      participantIds: participants,
+      text: "Future message",
+      createdAt: new Date(Date.now() + 60000),
+      updatedAt: new Date(Date.now() + 60000),
+    })
+  );
+
+  // Self-chat (Personal Notes) works for Alice alone
+  const selfBatch = alice.batch();
+  const selfConvRef = alice.collection("conversations").doc(ALICE_UID);
+  selfBatch.set(selfConvRef, {
+    participantIds: [ALICE_UID],
+    lastMessageText: "Shot idea: golden hour at harbour",
+    lastMessageSenderId: ALICE_UID,
+    readBy: [ALICE_UID],
+    createdAt: ts,
+    updatedAt: ts,
+  });
+  selfBatch.set(selfConvRef.collection("messages").doc("note_1"), {
+    conversationId: ALICE_UID,
+    senderId: ALICE_UID,
+    senderUsername: "maya_travels",
+    participantIds: [ALICE_UID],
+    text: "Shot idea: golden hour at harbour",
+    createdAt: ts,
+    updatedAt: ts,
+  });
+  await assertSucceeds(selfBatch.commit());
+
+  // Only sender can delete their own message; updates are forbidden
+  await assertFails(alice.collection("conversations").doc(convId).collection("messages").doc("msg_2").delete());
+  await assertFails(
+    alice.collection("conversations").doc(convId).collection("messages").doc("msg_1").update({
+      text: "Edited",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertSucceeds(alice.collection("conversations").doc(convId).collection("messages").doc("msg_1").delete());
+});
+

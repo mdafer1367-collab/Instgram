@@ -173,6 +173,40 @@ class LumigramRepository(
         )
     }
 
+    fun observeConversations(userId: String): Flow<List<Conversation>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("conversations")
+                .whereArrayContains("participantIds", userId)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(Conversation::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
+                }
+                .logFirestoreErrors(OperationType.LIST, "conversations", uid)
+        )
+    }
+
+    fun observeMessages(conversationId: String, userId: String): Flow<List<ChatMessage>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("conversations").document(conversationId).collection("messages")
+                .whereArrayContains("participantIds", userId)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(ChatMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedBy { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .logFirestoreErrors(OperationType.LIST, "conversations/$conversationId/messages", uid)
+        )
+    }
+
+    fun conversationIdFor(uidA: String, uidB: String): String =
+        if (uidA == uidB) uidA else listOf(uidA, uidB).sorted().joinToString("_")
+
+    private fun participantsFor(uidA: String, uidB: String): List<String> =
+        if (uidA == uidB) listOf(uidA) else listOf(uidA, uidB).sorted()
+
     // --- BOOTSTRAP & STARTER CONTENT ---
 
     suspend fun ensureAccountReady(): Result<Unit> {
@@ -809,6 +843,132 @@ class LumigramRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- DIRECT MESSAGES ---
+
+    suspend fun sendMessage(
+        targetUserId: String,
+        text: String,
+        actorProfile: UserProfile,
+        sharedPostId: String? = null
+    ): Result<String> {
+        var path = "conversations"
+        return try {
+            val uid = requireUserId()
+            val cleanTarget = targetUserId.trim()
+            require(cleanTarget.isNotEmpty() && cleanTarget.matches(Regex("^[a-zA-Z0-9_\\-]+$"))) {
+                "Invalid recipient."
+            }
+            val cleanText = text.trim().take(1000)
+            require(cleanText.isNotEmpty()) { "Message cannot be empty." }
+            val cleanSharedPostId = sharedPostId?.trim()
+                ?.takeIf { it.isNotEmpty() && it.length <= 128 && it.matches(Regex("^[a-zA-Z0-9_\\-]+$")) }
+
+            val convId = conversationIdFor(uid, cleanTarget)
+            val participants = participantsFor(uid, cleanTarget)
+            val convRef = db.collection("conversations").document(convId)
+            path = convRef.path
+
+            val convExists = db.collection("conversations")
+                .whereArrayContains("participantIds", uid)
+                .get()
+                .await()
+                .documents
+                .any { it.id == convId }
+
+            val msgRef = convRef.collection("messages").document()
+            val batch = db.batch()
+            if (!convExists) {
+                batch.set(
+                    convRef,
+                    mapOf(
+                        "participantIds" to participants,
+                        "lastMessageText" to cleanText,
+                        "lastMessageSenderId" to uid,
+                        "readBy" to listOf(uid),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            } else {
+                batch.update(
+                    convRef,
+                    mapOf(
+                        "lastMessageText" to cleanText,
+                        "lastMessageSenderId" to uid,
+                        "readBy" to listOf(uid),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+
+            val msgPayload = mapOf(
+                "conversationId" to convId,
+                "senderId" to uid,
+                "senderUsername" to actorProfile.username.ifBlank { "creator" }.take(30),
+                "participantIds" to participants,
+                "text" to cleanText,
+                "sharedPostId" to cleanSharedPostId,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null }
+            path = msgRef.path
+            batch.set(msgRef, msgPayload)
+
+            batch.commit().await()
+            Result.success(convId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markConversationRead(conversation: Conversation): Result<Unit> {
+        val path = "conversations/${conversation.id}"
+        return try {
+            val uid = requireUserId()
+            if (conversation.id.isBlank() || conversation.readBy.contains(uid)) {
+                return Result.success(Unit)
+            }
+            val updatedReaders = (conversation.readBy + uid)
+                .distinct()
+                .filter { it in conversation.participantIds }
+                .take(2)
+            db.collection("conversations").document(conversation.id)
+                .update(
+                    mapOf(
+                        "readBy" to updatedReaders,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteMessage(conversationId: String, messageId: String): Result<Unit> {
+        val path = "conversations/$conversationId/messages/$messageId"
+        return try {
+            requireUserId()
+            db.collection("conversations").document(conversationId)
+                .collection("messages").document(messageId)
+                .delete()
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }

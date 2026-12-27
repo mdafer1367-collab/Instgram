@@ -139,6 +139,45 @@ service cloud.firestore {
         isValidTimestamp(data.updatedAt);
     }
 
+    function isValidParticipantIds(ids) {
+      return ids is list &&
+        ids.size() >= 1 &&
+        ids.size() <= 2 &&
+        ids[0] is string && ids[0].size() >= 1 && ids[0].size() <= 128 &&
+        (ids.size() == 1 || (ids[1] is string && ids[1].size() >= 1 && ids[1].size() <= 128 && ids[0] != ids[1]));
+    }
+
+    function isValidReadBy(readBy, participantIds) {
+      return readBy is list &&
+        readBy.size() >= 1 &&
+        readBy.size() <= 2 &&
+        readBy[0] is string &&
+        (readBy.size() == 1 || (readBy[1] is string && readBy[0] != readBy[1])) &&
+        participantIds.hasAll(readBy);
+    }
+
+    function isValidConversation(data) {
+      return isValidParticipantIds(data.participantIds) &&
+        data.lastMessageText is string && data.lastMessageText.size() <= 1000 &&
+        data.lastMessageSenderId is string && data.lastMessageSenderId.size() >= 1 && data.lastMessageSenderId.size() <= 128 &&
+        data.lastMessageSenderId in data.participantIds &&
+        isValidReadBy(data.readBy, data.participantIds) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidChatMessage(data) {
+      return data.conversationId is string && isValidId(data.conversationId) &&
+        data.senderId is string && data.senderId.size() >= 1 && data.senderId.size() <= 128 &&
+        data.senderUsername is string && data.senderUsername.size() >= 1 && data.senderUsername.size() <= 30 &&
+        isValidParticipantIds(data.participantIds) &&
+        data.senderId in data.participantIds &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 1000 &&
+        (!('sharedPostId' in data) || isValidId(data.sharedPostId)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
     // --- PUBLIC PROFILES (NO PII) ---
     match /profiles/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && (existing().visibility == 'public' || isOwner(userId));
@@ -327,6 +366,62 @@ service cloud.firestore {
 
       allow update: if false;
       allow delete: if isSignedIn() && isValidId(storyId) && existing().authorId == request.auth.uid;
+    }
+
+    // --- DIRECT MESSAGES (CONVERSATIONS & MESSAGES) ---
+    match /conversations/{conversationId} {
+      allow get: if isSignedIn() && isValidId(conversationId) && request.auth.uid in existing().participantIds;
+      allow list: if isSignedIn() && request.auth.uid in existing().participantIds;
+
+      allow create: if isSignedIn() &&
+        isValidId(conversationId) &&
+        isValidConversation(incoming()) &&
+        request.auth.uid in incoming().participantIds &&
+        incoming().lastMessageSenderId == request.auth.uid &&
+        incoming().readBy.size() == 1 &&
+        incoming().readBy[0] == request.auth.uid &&
+        incoming().keys().hasAll(['participantIds', 'lastMessageText', 'lastMessageSenderId', 'readBy', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['participantIds', 'lastMessageText', 'lastMessageSenderId', 'readBy', 'createdAt', 'updatedAt']);
+
+      allow update: if isSignedIn() &&
+        isValidId(conversationId) &&
+        isValidConversation(incoming()) &&
+        request.auth.uid in existing().participantIds &&
+        incoming().participantIds == existing().participantIds &&
+        incoming().createdAt == existing().createdAt && (
+          // Action 1: participant sends a new message and updates conversation preview
+          (incoming().lastMessageSenderId == request.auth.uid &&
+            incoming().readBy.size() == 1 &&
+            incoming().readBy[0] == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastMessageSenderId', 'readBy', 'updatedAt'])) ||
+          // Action 2: participant marks conversation as read
+          (request.auth.uid in incoming().readBy &&
+            incoming().readBy.hasAll(existing().readBy) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['readBy', 'updatedAt']))
+        );
+
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        allow get: if isSignedIn() && isValidId(conversationId) && isValidId(messageId) && request.auth.uid in existing().participantIds;
+        allow list: if isSignedIn() && request.auth.uid in existing().participantIds;
+
+        allow create: if isSignedIn() &&
+          isValidId(conversationId) &&
+          isValidId(messageId) &&
+          isValidChatMessage(incoming()) &&
+          incoming().conversationId == conversationId &&
+          incoming().senderId == request.auth.uid &&
+          request.auth.uid in incoming().participantIds &&
+          incoming().keys().hasAll(['conversationId', 'senderId', 'senderUsername', 'participantIds', 'text', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['conversationId', 'senderId', 'senderUsername', 'participantIds', 'text', 'sharedPostId', 'createdAt', 'updatedAt']) &&
+          existsAfter(/databases/$(database)/documents/conversations/$(conversationId)) &&
+          request.auth.uid in getAfter(/databases/$(database)/documents/conversations/$(conversationId)).data.participantIds &&
+          incoming().participantIds == getAfter(/databases/$(database)/documents/conversations/$(conversationId)).data.participantIds;
+
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(conversationId) && isValidId(messageId) && existing().senderId == request.auth.uid;
+      }
     }
   }
 }

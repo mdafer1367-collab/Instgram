@@ -235,6 +235,8 @@ fun PostCard(
     onFollowToggle: () -> Unit,
     onEditClick: () -> Unit,
     onDeleteClick: () -> Unit,
+    onMessageAuthor: (() -> Unit)? = null,
+    onShareToChat: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -348,6 +350,30 @@ fun PostCard(
                             onSaveToggle()
                         }
                     )
+                    if (onShareToChat != null) {
+                        DropdownMenuItem(
+                            text = { Text("Send in chat") },
+                            leadingIcon = {
+                                Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = null)
+                            },
+                            onClick = {
+                                showMenu = false
+                                onShareToChat()
+                            }
+                        )
+                    }
+                    if (!isOwner && onMessageAuthor != null) {
+                        DropdownMenuItem(
+                            text = { Text("Message @${post.authorUsername}") },
+                            leadingIcon = {
+                                Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = null)
+                            },
+                            onClick = {
+                                showMenu = false
+                                onMessageAuthor()
+                            }
+                        )
+                    }
                     if (isOwner) {
                         DropdownMenuItem(
                             text = { Text("Edit post") },
